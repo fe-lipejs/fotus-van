@@ -1,1 +1,734 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ponto da Van</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* Layout: mapa em tela cheia. No celular o painel fica embaixo, no computador fica na lateral esquerda. */
+:root{
+  --bg:#f3f5f4;
+  --panel:#ffffff;
+  --ink:#13232b;
+  --muted:#586972;
+  --line:#d8e0de;
+  --accent:#0a7a5c;
+  --accent-ink:#ffffff;
+  --stop:#f4b400;
+  --stop-ink:#2a2200;
+  --warn:#a8420f;
+  --danger:#b3261e;
+  --me:#1a6fe0;
+  --font-body:'Barlow',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  --font-head:'Barlow Condensed','Barlow',system-ui,sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0e1517;
+    --panel:#162024;
+    --ink:#e8efee;
+    --muted:#9aabb1;
+    --line:#2a383d;
+    --accent:#3fc79e;
+    --accent-ink:#06231a;
+    --warn:#f0a36e;
+    --danger:#ff8a80;
+    --me:#6aa6ff;
+    color-scheme:dark;
+  }
+  .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.9)}
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:400 16px/1.4 var(--font-body)}
+#map{position:fixed;inset:0;z-index:0;background:var(--bg)}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 
+.top{position:fixed;z-index:700;top:calc(env(safe-area-inset-top,0px) + 10px);left:50%;transform:translateX(-50%);
+  display:flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px;box-shadow:0 2px 10px rgba(0,0,0,.2)}
+.top button{border:0;background:transparent;padding:8px 16px;border-radius:7px;font-weight:600;cursor:pointer;color:var(--muted)}
+.top button[aria-selected="true"]{background:var(--accent);color:var(--accent-ink)}
+
+.toast{position:fixed;z-index:710;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 62px);
+  max-width:min(92vw,420px);background:var(--ink);color:var(--panel);padding:9px 14px;border-radius:9px;font-weight:500;text-align:center;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+.toast[hidden]{display:none}
+
+.sheet{position:fixed;z-index:600;left:0;right:0;bottom:0;max-height:62vh;overflow:auto;background:var(--panel);
+  border-radius:16px 16px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.2);
+  padding-top:16px;padding-bottom:calc(14px + env(safe-area-inset-bottom,0px));
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+@media (min-width:800px){
+  .sheet{left:16px;right:auto;top:16px;bottom:16px;width:380px;max-height:none;border-radius:14px;box-shadow:0 4px 24px rgba(0,0,0,.25)}
+  .top{left:calc(396px + (100% - 396px) / 2)}
+}
+.sheet [hidden]{display:none!important}
+h1{font:700 26px/1.1 var(--font-head);margin:10px 0 4px;letter-spacing:.2px}
+.lead{margin:0 0 12px;color:var(--muted)}
+.muted{color:var(--muted)}
+
+.loc{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;color:var(--muted)}
+.loc .dot{width:10px;height:10px;border-radius:50%;background:var(--muted);flex:none}
+.loc[data-kind="ok"] .dot{background:var(--accent)}
+.loc[data-kind="busca"] .dot{background:var(--stop);animation:pulse 1.2s ease-in-out infinite}
+.loc[data-kind="negada"] .dot,.loc[data-kind="erro"] .dot,.loc[data-kind="sem"] .dot{background:var(--danger)}
+@keyframes pulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.loc[data-kind="busca"] .dot{animation:none}}
+.link{border:0;background:none;padding:0;color:var(--accent);font-weight:600;text-decoration:underline;cursor:pointer}
+
+.spot{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 12px;display:flex;gap:10px;align-items:flex-start}
+.spot .ico{flex:none;width:26px;height:26px;border-radius:7px;background:var(--stop);color:var(--stop-ink);border:2px solid var(--stop-ink);display:grid;place-items:center}
+.spot.free .ico{background:transparent;color:var(--warn);border-color:var(--warn)}
+.spot.none .ico{background:transparent;border-style:dashed;border-color:var(--muted);color:var(--muted)}
+.spot b{display:block;font-weight:600}
+.spot span{display:block;font-size:14px;color:var(--muted)}
+.spot.free span{color:var(--warn)}
+
+form{display:grid;gap:10px}
+.row{display:grid;grid-template-columns:1fr 96px;gap:10px}
+label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin-bottom:3px}
+input,select{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg);min-height:44px}
+.btn,.primary{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:46px;padding:0 16px;border-radius:10px;border:1px solid var(--line);
+  background:var(--panel);font-weight:600;cursor:pointer;text-decoration:none;color:var(--ink)}
+.primary{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.btn.danger{color:var(--danger)}
+.msg{min-height:1.2em;margin:0;font-size:14px;color:var(--danger)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.search{display:grid;grid-template-columns:1fr auto;gap:8px;margin:0 0 8px}
+.results{list-style:none;margin:0 0 10px;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.results button{display:block;width:100%;text-align:left;padding:10px 12px;border:0;border-top:1px solid var(--line);background:transparent;cursor:pointer;font-size:14px}
+.results li:first-child button{border-top:0}
+.results button:hover{background:var(--bg)}
+.center-pin{width:100%;margin:0 0 12px;min-height:42px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px}
+.actions>*{flex:1 1 150px}
+.done{border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:10px}
+.done p{margin:0}
+.info{font-size:14px;margin:0 0 10px;color:var(--muted)}
+.info strong{color:var(--ink)}
+
+.list{list-style:none;margin:0;padding:0;display:grid;gap:0}
+.list li{display:grid;grid-template-columns:30px 1fr;gap:2px 10px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
+.acts{grid-column:2;display:flex;gap:16px;flex-wrap:wrap}
+.list .n{width:28px;height:28px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;font:700 15px var(--font-head)}
+.list .who{min-width:0;border:0;background:none;text-align:left;padding:0;cursor:pointer}
+.list .who b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list .who span{display:block;font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list .rm,.list .act{border:0;background:none;font-weight:600;font-size:14px;cursor:pointer;padding:6px 0;text-decoration:none}
+.list .rm{color:var(--danger)}
+.list .act{color:var(--accent)}
+.empty{padding:14px 0;color:var(--muted)}
+.foot{margin:14px 0 0;font-size:12px;color:var(--muted)}
+.foot a{color:inherit}
+
+/* marcadores */
+.stop{width:26px;height:26px;border-radius:7px;background:var(--stop);color:var(--stop-ink);border:2px solid var(--stop-ink);display:grid;place-items:center;box-shadow:0 1px 4px rgba(0,0,0,.35);cursor:pointer}
+.stop.active{outline:3px solid var(--accent);outline-offset:2px;transform:scale(1.18)}
+.pin{position:absolute;left:0;top:0;transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center}
+.pin-label{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:1px 7px;font:600 13px/1.5 var(--font-body);max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:4px;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.pin-head{position:relative;width:30px;height:30px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font:700 15px/26px var(--font-head);text-align:center;border:2px solid var(--panel);box-shadow:0 2px 6px rgba(0,0,0,.4);margin-bottom:7px}
+.pin-head::after{content:"";position:absolute;left:50%;bottom:-9px;transform:translateX(-50%);border:6px solid transparent;border-top-color:var(--accent);border-bottom:0}
+.pin.mine .pin-head{background:var(--ink);color:var(--panel)}
+.pin.mine .pin-head::after{border-top-color:var(--ink)}
+.sel{width:22px;height:22px;border-radius:50%;border:4px solid var(--warn);background:var(--panel);box-shadow:0 1px 5px rgba(0,0,0,.4)}
+</style>
+</head>
+<body>
+<div id="map" aria-label="Mapa"></div>
+
+<div class="top" role="tablist" aria-label="Modo de uso">
+  <button id="tabPass" role="tab" aria-selected="true">Passageiro</button>
+  <button id="tabDriver" role="tab" aria-selected="false">Motorista</button>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+
+<section id="sheet" class="sheet">
+  <!-- PASSAGEIRO -->
+  <div id="viewPass">
+    <div id="loc" class="loc" data-kind="busca">
+      <span class="dot"></span><span id="locText">Procurando sua localização…</span>
+      <button id="btnLocate" class="link" type="button" hidden>Tentar de novo</button>
+    </div>
+    <h1>Onde você espera a van?</h1>
+    <p class="lead" id="passLead">Toque em um ponto de ônibus amarelo perto de você e coloque seu nome.</p>
+
+    <div id="pickArea">
+      <form id="searchForm" class="search" role="search" autocomplete="off">
+        <div><label class="sr" for="addr">Buscar endereço</label>
+          <input id="addr" type="search" maxlength="120" placeholder="Buscar endereço ou bairro"></div>
+        <button class="btn" type="submit" id="btnSearch">Buscar</button>
+      </form>
+      <ul id="results" class="results" hidden></ul>
+      <button id="btnCenter" class="btn center-pin" type="button">Colocar pin no centro do mapa</button>
+    </div>
+
+    <div id="spot" class="spot none">
+      <div class="ico" id="spotIco"></div>
+      <div><b id="spotTitle">Nenhum ponto escolhido</b><span id="spotSub">Toque em um ponto amarelo no mapa.</span></div>
+    </div>
+
+    <form id="form" autocomplete="off">
+      <div><label for="name">Seu nome</label><input id="name" maxlength="24" autocomplete="given-name" placeholder="Ex.: Maria"></div>
+      <div class="row">
+        <div><label for="phone">Telefone com DDD (WhatsApp)</label><input id="phone" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="15" placeholder="(27) 99999-9999"></div>
+        <div><label for="people">Pessoas</label>
+          <select id="people"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></div>
+      </div>
+      <p class="msg" id="formMsg" role="alert"></p>
+      <button class="primary" type="submit" id="btnPin">Marcar meu ponto</button>
+    </form>
+
+    <div id="done" class="done" hidden>
+      <p id="doneText"></p>
+      <a id="btnShare" class="btn" target="_blank" rel="noopener">Avisar o motorista no WhatsApp</a>
+      <div class="actions" style="margin:0">
+        <button id="btnEdit" class="btn" type="button">Trocar ponto</button>
+        <button id="btnRemove" class="btn danger" type="button">Remover meu pin</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MOTORISTA -->
+  <div id="viewDriver" hidden>
+    <h1>Passageiros de hoje <span id="count" class="muted"></span></h1>
+    <p class="lead" id="driverLead"></p>
+    <div class="actions">
+      <button id="btnRoute" class="primary" type="button">Traçar rota</button>
+      <a id="btnGmaps" class="btn" target="_blank" rel="noopener" hidden>Abrir no Google Maps</a>
+    </div>
+    <p class="info" id="routeInfo" hidden></p>
+    <ol id="list" class="list"></ol>
+  </div>
+
+  <p class="foot">Mapa e pontos de ônibus: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© colaboradores do OpenStreetMap</a></p>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+(function(){
+'use strict';
+
+/* ===== Configuração =====
+   DB_URL vazio: cada pin fica no aparelho e vai para o motorista por link do WhatsApp.
+   DB_URL preenchido (Firebase Realtime Database, ex.: "https://meu-projeto-default-rtdb.firebaseio.com"):
+   todos os pins aparecem para o motorista na hora, sem precisar de link. */
+const DB_URL = '';
+const DEFAULT_CENTER = [-20.3297, -40.2925]; // Vila Velha - ES
+const REFRESH_MS = 20000;
+
+const DB = DB_URL.replace(/\/+$/, '');
+const TODAY = new Date().toLocaleDateString('sv-SE'); // AAAA-MM-DD no fuso do aparelho
+const KEY_PINS = 'ponto-da-van:pins', KEY_MINE = 'ponto-da-van:meus', KEY_NAME = 'ponto-da-van:nome', KEY_PHONE = 'ponto-da-van:telefone';
+const BUS_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M5 3h14a2 2 0 0 1 2 2v10a2 2 0 0 1-1 1.7V19a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H8v1a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-2.3A2 2 0 0 1 4 15V5a2 2 0 0 1 1-2z"/><rect x="6" y="5.5" width="12" height="5" rx="1" style="fill:var(--stop)"/><circle cx="8" cy="14" r="1.4" style="fill:var(--stop)"/><circle cx="16" cy="14" r="1.4" style="fill:var(--stop)"/></svg>';
+
+const $ = id => document.getElementById(id);
+const ls = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+};
+
+/* ===== Utilidades ===== */
+function toRad(x){ return x * Math.PI / 180; }
+function dist(a, b){
+  const R = 6371000, dLa = toRad(b.lat - a.lat), dLo = toRad(b.lng - a.lng);
+  const h = Math.sin(dLa/2)**2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLo/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function newId(){ return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+function initials(n){ const p = n.trim().split(/\s+/); return ((p[0]||'')[0] + (p.length > 1 ? p[p.length-1][0] : '')).toUpperCase(); }
+function fmtPhone(d){
+  d = String(d || '');
+  if(d.length === 11) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7);
+  if(d.length === 10) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6);
+  return d;
+}
+function cleanPin(v, id){
+  if(!v || typeof v !== 'object') return null;
+  const lat = Number(v.lat), lng = Number(v.lng);
+  if(!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  const name = String(v.name || '').trim().slice(0, 24);
+  if(!name) return null;
+  return {
+    id: String(id || v.id || newId()).slice(0, 40), name, lat, lng,
+    people: Math.min(6, Math.max(1, parseInt(v.people, 10) || 1)),
+    stop: v.stop ? String(v.stop).slice(0, 60) : null,
+    phone: String(v.phone || '').replace(/\D/g, '').slice(0, 11),
+    day: String(v.day || TODAY).slice(0, 10), ts: Number(v.ts) || Date.now()
+  };
+}
+function nearestOrder(start, list){
+  const rest = list.slice(), out = []; let cur = start;
+  while(rest.length){
+    let bi = 0, bd = Infinity;
+    rest.forEach((p, i) => { const d = dist(cur, p); if(d < bd){ bd = d; bi = i; } });
+    cur = rest.splice(bi, 1)[0]; out.push(cur);
+  }
+  return out;
+}
+let toastTimer;
+function toast(t){ const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, 3800); }
+
+/* ===== Mapa ===== */
+const map = L.map('map', { zoomControl: false, attributionControl: false }).setView(DEFAULT_CENTER, 16);
+L.control.zoom({ position: 'topright' }).addTo(map);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+const stopLayer = L.layerGroup().addTo(map);
+const selLayer = L.layerGroup().addTo(map);
+const routeLayer = L.layerGroup().addTo(map);
+const pinLayer = L.layerGroup().addTo(map);
+const meLayer = L.layerGroup().addTo(map);
+
+function visibleCenter(){
+  const z = map.getZoom();
+  const wide = window.matchMedia('(min-width:800px)').matches;
+  const off = wide ? L.point(-190, 0) : L.point(0, $('sheet').offsetHeight / 2);
+  return map.unproject(map.project(map.getCenter(), z).subtract(off), z);
+}
+function focusOn(ll, zoom, animate){
+  const z = zoom || map.getZoom();
+  const wide = window.matchMedia('(min-width:800px)').matches;
+  const off = wide ? L.point(-190, 0) : L.point(0, $('sheet').offsetHeight / 2);
+  const c = map.unproject(map.project(ll, z).add(off), z);
+  map.setView(c, z, { animate: animate !== false });
+}
+function fitOpts(){
+  const wide = window.matchMedia('(min-width:800px)').matches;
+  return wide ? { paddingTopLeft: [420, 70], paddingBottomRight: [40, 40], maxZoom: 17 }
+              : { paddingTopLeft: [30, 70], paddingBottomRight: [30, $('sheet').offsetHeight + 20], maxZoom: 17 };
+}
+
+/* ===== Estado ===== */
+let mode = 'passageiro';
+let me = null;          // {lat,lng,acc}
+let pins = [];          // pins de hoje
+let sel = null;         // {lat,lng,stop}
+let editing = false;
+let route = null;       // {seq, ids, km, min, straight}
+let routeToken = 0;
+let firstFix = true, stopsReady = false, watchId = null;
+const mine = new Set(ls.get(KEY_MINE, []));
+const stopMap = new Map();    // id -> {id,lat,lng,name}
+const stopMarkers = new Map(); // id -> marker
+let selStopId = null;
+
+/* ===== Localização ===== */
+function setStatus(kind, extra){
+  $('loc').dataset.kind = kind;
+  const t = {
+    busca: 'Procurando sua localização…',
+    ok: 'Localização encontrada' + (extra || ''),
+    negada: 'Localização bloqueada. Toque no mapa para mostrar onde você está.',
+    erro: 'Não consegui pegar sua localização.',
+    sem: 'Este navegador não tem localização. Toque no mapa.'
+  }[kind];
+  $('locText').textContent = t;
+  $('btnLocate').hidden = !(kind === 'negada' || kind === 'erro');
+}
+function updateMe(){
+  meLayer.clearLayers();
+  if(!me) return;
+  if(me.acc && me.acc < 500) L.circle([me.lat, me.lng], { radius: me.acc, color: 'transparent', fillColor: getComputedStyle(document.documentElement).getPropertyValue('--me').trim(), fillOpacity: .12, interactive: false }).addTo(meLayer);
+  L.circleMarker([me.lat, me.lng], { radius: 8, weight: 3, color: '#fff', fillColor: getComputedStyle(document.documentElement).getPropertyValue('--me').trim(), fillOpacity: 1, interactive: false }).addTo(meLayer);
+}
+function onPos(p){
+  me = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy };
+  updateMe();
+  setStatus('ok', me.acc ? ' (± ' + Math.round(me.acc) + ' m)' : '');
+  if(firstFix){
+    firstFix = false; stopsReady = true;
+    focusOn([me.lat, me.lng], 17);
+    loadStops(true);
+  }
+}
+function onPosErr(e){
+  setStatus(e && e.code === 1 ? 'negada' : 'erro');
+  if(!stopsReady){ stopsReady = true; loadStops(true); }
+}
+function startLocate(){
+  if(!('geolocation' in navigator)){ setStatus('sem'); stopsReady = true; loadStops(true); return; }
+  if(watchId !== null){ navigator.geolocation.clearWatch(watchId); watchId = null; }
+  setStatus('busca');
+  watchId = navigator.geolocation.watchPosition(onPos, onPosErr, { enableHighAccuracy: true, maximumAge: 10000, timeout: 25000 });
+}
+
+/* ===== Pontos de ônibus (OpenStreetMap / Overpass) ===== */
+let lastStopsAt = null, stopsBusy = false;
+function stopIcon(active){
+  const d = document.createElement('div');
+  d.className = 'stop' + (active ? ' active' : '');
+  d.innerHTML = BUS_SVG;
+  return L.divIcon({ html: d, className: '', iconSize: [26, 26], iconAnchor: [13, 13] });
+}
+function drawStops(){
+  stopLayer.clearLayers(); stopMarkers.clear();
+  stopMap.forEach(s => {
+    const m = L.marker([s.lat, s.lng], { icon: stopIcon(s.id === selStopId), title: s.name, keyboard: true }).addTo(stopLayer);
+    m.on('click', () => selectStop(s));
+    stopMarkers.set(s.id, m);
+  });
+}
+async function loadStops(force){
+  if(mode !== 'passageiro' || map.getZoom() < 15) return;
+  const c = map.getCenter();
+  if(!force && lastStopsAt && dist(lastStopsAt, { lat: c.lat, lng: c.lng }) < 350) return;
+  if(stopsBusy) return;
+  stopsBusy = true;
+  const q = '[out:json][timeout:20];(node["highway"="bus_stop"](around:900,' + c.lat + ',' + c.lng + ');node["public_transport"="platform"]["bus"="yes"](around:900,' + c.lat + ',' + c.lng + '););out body 150;';
+  try{
+    const r = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) });
+    if(!r.ok) throw new Error('overpass');
+    const j = await r.json();
+    (j.elements || []).forEach(e => {
+      if(typeof e.lat !== 'number' || typeof e.lon !== 'number') return;
+      const name = (e.tags && (e.tags.name || e.tags.ref)) ? String(e.tags.name || e.tags.ref).slice(0, 60) : 'Ponto de ônibus';
+      stopMap.set('n' + e.id, { id: 'n' + e.id, lat: e.lat, lng: e.lon, name });
+    });
+    lastStopsAt = { lat: c.lat, lng: c.lng };
+    drawStops();
+    const n = stopMap.size;
+    $('passLead').textContent = n ? 'Toque em um ponto de ônibus amarelo perto de você e coloque seu nome.' : 'Não achei pontos de ônibus no mapa aqui. Toque no mapa para escolher um local.';
+  }catch(e){
+    $('passLead').textContent = 'Não consegui carregar os pontos de ônibus. Toque no mapa para escolher um local.';
+  }finally{ stopsBusy = false; }
+}
+function nearestStop(ll, maxM){
+  let best = null, bd = maxM;
+  stopMap.forEach(s => { const d = dist({ lat: ll.lat, lng: ll.lng }, s); if(d <= bd){ bd = d; best = s; } });
+  return best;
+}
+function selectStop(s){
+  const prev = selStopId; selStopId = s.id;
+  if(prev && stopMarkers.get(prev)) stopMarkers.get(prev).setIcon(stopIcon(false));
+  if(stopMarkers.get(s.id)) stopMarkers.get(s.id).setIcon(stopIcon(true));
+  selLayer.clearLayers();
+  sel = { lat: s.lat, lng: s.lng, stop: s.name };
+  renderSpot();
+}
+function selectFree(ll){
+  if(selStopId && stopMarkers.get(selStopId)) stopMarkers.get(selStopId).setIcon(stopIcon(false));
+  selStopId = null; selLayer.clearLayers();
+  const d = document.createElement('div'); d.className = 'sel';
+  L.marker(ll, { icon: L.divIcon({ html: d, className: '', iconSize: [22, 22], iconAnchor: [11, 11] }), interactive: false }).addTo(selLayer);
+  sel = { lat: ll.lat, lng: ll.lng, stop: null };
+  renderSpot();
+}
+map.on('click', e => {
+  if(mode !== 'passageiro') return;
+  const near = nearestStop(e.latlng, 80);
+  if(near) selectStop(near); else selectFree(e.latlng);
+});
+let moveTimer;
+map.on('moveend', () => { clearTimeout(moveTimer); moveTimer = setTimeout(() => { if(stopsReady) loadStops(false); }, 600); });
+
+function renderSpot(){
+  const box = $('spot');
+  box.className = 'spot ' + (!sel ? 'none' : (sel.stop ? '' : 'free'));
+  $('spotIco').innerHTML = (sel && sel.stop) ? BUS_SVG : '';
+  if(!sel){ $('spotTitle').textContent = 'Nenhum ponto escolhido'; $('spotSub').textContent = 'Toque em um ponto amarelo no mapa.'; }
+  else if(sel.stop){ $('spotTitle').textContent = sel.stop; $('spotSub').textContent = 'Ponto de ônibus'; }
+  else { $('spotTitle').textContent = 'Local livre'; $('spotSub').textContent = 'Não é um ponto de ônibus. A van pode não parar aqui. Prefira um ponto amarelo.'; }
+}
+
+/* ===== Pins ===== */
+function pinIcon(p, order){
+  const w = document.createElement('div'); w.className = 'pin' + (mine.has(p.id) ? ' mine' : '');
+  const l = document.createElement('div'); l.className = 'pin-label'; l.textContent = p.name + (p.people > 1 ? ' +' + (p.people - 1) : '');
+  const h = document.createElement('div'); h.className = 'pin-head'; h.textContent = order ? String(order) : initials(p.name);
+  w.append(l, h);
+  return L.divIcon({ html: w, className: '', iconSize: [0, 0], iconAnchor: [0, 0] });
+}
+function redrawPins(){
+  pinLayer.clearLayers();
+  pins.forEach(p => {
+    const order = (mode === 'motorista' && route) ? route.ids.indexOf(p.id) + 1 : 0;
+    L.marker([p.lat, p.lng], { icon: pinIcon(p, order), zIndexOffset: 500, title: p.name }).addTo(pinLayer);
+  });
+}
+function sig(a){ return a.map(p => p.id).sort().join(','); }
+
+async function dbList(){
+  const r = await fetch(DB + '/pins/' + TODAY + '.json', { cache: 'no-store' });
+  if(!r.ok) throw new Error('db');
+  const j = await r.json();
+  return j ? Object.entries(j).map(([id, v]) => cleanPin(v, id)).filter(Boolean) : [];
+}
+async function refreshPins(){
+  try{
+    const next = DB ? await dbList()
+      : (ls.get(KEY_PINS, []) || []).map(v => cleanPin(v)).filter(p => p && p.day === TODAY);
+    const changed = sig(next) !== sig(pins);
+    pins = next;
+    if(changed){
+      redrawPins(); renderDriver(); renderDone();
+      if(route) traceRoute(true);
+    }
+  }catch(e){ toast('Sem conexão com o servidor de pins.'); }
+}
+function saveLocal(){ ls.set(KEY_PINS, pins.filter(p => p.day === TODAY)); }
+
+async function addPin(ev){
+  ev.preventDefault();
+  const name = $('name').value.trim();
+  const msg = $('formMsg'); msg.textContent = '';
+  if(!sel){ msg.textContent = 'Toque no mapa para escolher onde você espera a van.'; return; }
+  if(!name){ msg.textContent = 'Escreva seu nome.'; $('name').focus(); return; }
+  let phone = $('phone').value.replace(/\D/g, '');
+  if(phone.length > 11 && phone.startsWith('55')) phone = phone.slice(2);
+  if(phone.length < 10 || phone.length > 11){ msg.textContent = 'Digite o telefone com DDD. Ex.: (27) 99999-9999.'; $('phone').focus(); return; }
+  ls.set(KEY_NAME, name); ls.set(KEY_PHONE, phone);
+  const old = pins.find(p => mine.has(p.id));
+  const pin = { name: name.slice(0, 24), phone, lat: +sel.lat.toFixed(6), lng: +sel.lng.toFixed(6), people: parseInt($('people').value, 10) || 1, stop: sel.stop, day: TODAY, ts: Date.now() };
+  $('btnPin').disabled = true;
+  try{
+    if(old) await removePin(old.id, true);
+    if(DB){
+      const r = await fetch(DB + '/pins/' + TODAY + '.json', { method: 'POST', body: JSON.stringify(pin) });
+      if(!r.ok) throw new Error('db');
+      pin.id = (await r.json()).name;
+    } else pin.id = newId();
+    mine.add(pin.id); ls.set(KEY_MINE, [...mine]);
+    pins.push(cleanPin(pin, pin.id));
+    if(!DB) saveLocal();
+    editing = false;
+    redrawPins(); renderDone(); renderDriver();
+    toast('Pronto! Seu pin foi marcado.');
+  }catch(e){ msg.textContent = 'Não consegui salvar. Confira a internet e tente de novo.'; }
+  finally{ $('btnPin').disabled = false; }
+}
+async function removePin(id, quiet){
+  if(DB){ try{ await fetch(DB + '/pins/' + TODAY + '/' + encodeURIComponent(id) + '.json', { method: 'DELETE' }); }catch(e){ toast('Não consegui remover agora.'); return; } }
+  pins = pins.filter(p => p.id !== id);
+  mine.delete(id); ls.set(KEY_MINE, [...mine]);
+  if(!DB) saveLocal();
+  if(route) traceRoute(true);
+  if(!quiet){ redrawPins(); renderDone(); renderDriver(); }
+}
+
+/* ===== Link do WhatsApp (modo sem servidor) ===== */
+function encodePin(p){
+  const j = JSON.stringify({ id: p.id, name: p.name, phone: p.phone, lat: p.lat, lng: p.lng, people: p.people, stop: p.stop, day: p.day, ts: p.ts });
+  let s = ''; new TextEncoder().encode(j).forEach(b => { s += String.fromCharCode(b); });
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function decodePin(t){
+  t = t.replace(/-/g, '+').replace(/_/g, '/'); while(t.length % 4) t += '=';
+  const s = atob(t);
+  return cleanPin(JSON.parse(new TextDecoder().decode(Uint8Array.from(s, c => c.charCodeAt(0)))));
+}
+function importFromHash(){
+  const m = /^#p=([A-Za-z0-9_-]+)$/.exec(location.hash);
+  if(!m) return null;
+  try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){}
+  if(DB) return null;
+  try{
+    const p = decodePin(m[1]);
+    if(!p || p.day !== TODAY){ toast('Esse link é de outro dia.'); return null; }
+    const list = (ls.get(KEY_PINS, []) || []).map(v => cleanPin(v)).filter(Boolean).filter(x => x.day === TODAY);
+    if(!list.some(x => x.id === p.id)){ list.push(p); ls.set(KEY_PINS, list); }
+    return p;
+  }catch(e){ toast('Link inválido.'); return null; }
+}
+function shareHref(p){
+  const base = location.href.split('#')[0];
+  const link = DB ? base : (base + '#p=' + encodePin(p));
+  const onde = p.stop ? 'no ponto "' + p.stop + '"' : 'no local que marquei no mapa';
+  const text = 'Oi! Sou ' + p.name + ', vou esperar a van ' + onde + ' (' + p.people + (p.people > 1 ? ' pessoas' : ' pessoa') + '). Veja no mapa: ' + link;
+  return 'https://wa.me/?text=' + encodeURIComponent(text);
+}
+function renderDone(){
+  const own = pins.find(p => mine.has(p.id));
+  const show = !!own && !editing;
+  $('done').hidden = !show; $('form').hidden = show; $('spot').hidden = show; $('pickArea').hidden = show;
+  if(show){
+    $('doneText').textContent = own.name + ', a van vai te procurar ' + (own.stop ? 'no ponto "' + own.stop + '"' : 'no local marcado') + '. Fique por perto.';
+    $('btnShare').href = shareHref(own);
+    $('btnShare').textContent = DB ? 'Avisar no WhatsApp' : 'Enviar meu pin ao motorista (WhatsApp)';
+  }
+}
+
+/* ===== Motorista ===== */
+function clearRoute(){ route = null; routeLayer.clearLayers(); $('routeInfo').hidden = true; $('btnGmaps').hidden = true; redrawPins(); renderDriver(); }
+function centroid(list){ return { lat: list.reduce((a, p) => a + p.lat, 0) / list.length, lng: list.reduce((a, p) => a + p.lng, 0) / list.length }; }
+
+async function traceRoute(silent){
+  const token = ++routeToken;
+  if(!pins.length){ if(!silent) toast('Ainda não há pins hoje.'); clearRoute(); return; }
+  let seq, ids;
+  if(me){
+    const origin = { lat: me.lat, lng: me.lng };
+    const list = nearestOrder(origin, pins);
+    seq = [origin].concat(list); ids = list.map(p => p.id);
+  } else {
+    const c = centroid(pins); let bi = 0, bd = -1;
+    pins.forEach((p, i) => { const d = dist(c, p); if(d > bd){ bd = d; bi = i; } });
+    const rest = pins.slice(); const first = rest.splice(bi, 1)[0];
+    const list = [first].concat(nearestOrder(first, rest));
+    seq = list.slice(); ids = list.map(p => p.id);
+  }
+  let latlngs = seq.map(p => [p.lat, p.lng]), km = null, min = null, straight = false;
+  if(seq.length >= 2){
+    try{
+      const url = 'https://router.project-osrm.org/route/v1/driving/' + seq.map(p => p.lng + ',' + p.lat).join(';') + '?overview=full&geometries=geojson';
+      const r = await fetch(url); const j = await r.json();
+      if(j.code !== 'Ok') throw new Error('osrm');
+      latlngs = j.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+      km = j.routes[0].distance / 1000; min = j.routes[0].duration / 60;
+    }catch(e){
+      straight = true; km = 0;
+      for(let i = 1; i < seq.length; i++) km += dist(seq[i-1], seq[i]) / 1000;
+    }
+  }
+  if(token !== routeToken) return;
+  route = { seq, ids, km, min, straight };
+  routeLayer.clearLayers();
+  if(latlngs.length >= 2){
+    const color = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    L.polyline(latlngs, { color: '#fff', weight: 9, opacity: .9, interactive: false }).addTo(routeLayer);
+    L.polyline(latlngs, { color, weight: 5, opacity: 1, dashArray: straight ? '8 8' : null, interactive: false }).addTo(routeLayer);
+  }
+  redrawPins(); renderDriver();
+  if(!silent && seq.length) map.fitBounds(L.latLngBounds(seq.map(p => [p.lat, p.lng])), fitOpts());
+}
+function gmapsUrl(){
+  if(!route || route.seq.length < 2) return null;
+  const s = route.seq, o = s[0], d = s[s.length - 1], w = s.slice(1, -1).slice(0, 9);
+  let u = 'https://www.google.com/maps/dir/?api=1&origin=' + o.lat + ',' + o.lng + '&destination=' + d.lat + ',' + d.lng + '&travelmode=driving';
+  if(w.length) u += '&waypoints=' + w.map(p => p.lat + ',' + p.lng).join('%7C');
+  return u;
+}
+function renderDriver(){
+  const total = pins.reduce((a, p) => a + p.people, 0);
+  $('count').textContent = pins.length ? '(' + pins.length + ' pins · ' + total + (total > 1 ? ' pessoas' : ' pessoa') + ')' : '';
+  $('driverLead').textContent = DB
+    ? 'A lista atualiza sozinha a cada 20 segundos.'
+    : 'Cada passageiro envia o pin por WhatsApp. Toque no link e o pin aparece aqui.';
+  const info = $('routeInfo'), g = $('btnGmaps');
+  if(route && route.km != null){
+    info.hidden = false; info.textContent = '';
+    const st = document.createElement('strong');
+    st.textContent = (route.straight ? '≈ ' : '') + route.km.toFixed(1).replace('.', ',') + ' km' + (route.min != null ? ' · ' + Math.round(route.min) + ' min' : '');
+    info.append(st, route.straight ? ' em linha reta (sem internet para calcular pelas ruas).' : ' de rota, passando por todos os pontos.');
+  } else info.hidden = true;
+  const url = gmapsUrl();
+  g.hidden = !url; if(url) g.href = url;
+  const ol = $('list'); ol.textContent = '';
+  if(!pins.length){
+    const li = document.createElement('li'); li.className = 'empty'; li.style.display = 'block'; li.style.borderTop = '0';
+    li.textContent = 'Nenhum passageiro marcou ponto hoje.'; ol.append(li); return;
+  }
+  const ordered = route ? route.ids.map(id => pins.find(p => p.id === id)).filter(Boolean) : pins.slice().sort((a, b) => a.ts - b.ts);
+  ordered.forEach((p, i) => {
+    const li = document.createElement('li');
+    const n = document.createElement('div'); n.className = 'n'; n.textContent = route ? String(i + 1) : initials(p.name);
+    const who = document.createElement('button'); who.className = 'who'; who.type = 'button';
+    const b = document.createElement('b'); b.textContent = p.name;
+    const s = document.createElement('span'); s.textContent = p.people + (p.people > 1 ? ' pessoas' : ' pessoa') + ' · ' + (p.stop || 'local livre');
+    who.append(b, s);
+    if(p.phone){ const t = document.createElement('span'); t.textContent = fmtPhone(p.phone); who.append(t); }
+    who.addEventListener('click', () => focusOn([p.lat, p.lng], 17));
+    const acts = document.createElement('div'); acts.className = 'acts';
+    if(p.phone){
+      const call = document.createElement('a'); call.className = 'act'; call.href = 'tel:+55' + p.phone; call.textContent = 'Ligar';
+      const wa = document.createElement('a'); wa.className = 'act'; wa.href = 'https://wa.me/55' + p.phone; wa.target = '_blank'; wa.rel = 'noopener'; wa.textContent = 'WhatsApp';
+      acts.append(call, wa);
+    }
+    const rm = document.createElement('button'); rm.className = 'rm'; rm.type = 'button'; rm.textContent = 'Remover';
+    rm.setAttribute('aria-label', 'Remover pin de ' + p.name);
+    rm.addEventListener('click', () => removePin(p.id));
+    acts.append(rm);
+    li.append(n, who, acts); ol.append(li);
+  });
+}
+
+/* ===== Busca de endereço (Nominatim / OpenStreetMap) ===== */
+async function searchAddress(ev){
+  ev.preventDefault();
+  const q = $('addr').value.trim();
+  const box = $('results'); box.textContent = '';
+  if(q.length < 3){ box.hidden = true; toast('Digite pelo menos 3 letras do endereço.'); return; }
+  $('btnSearch').disabled = true;
+  try{
+    const c = map.getCenter(), d = 0.35; // dá preferência a resultados num raio de ~38 km
+    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=br&accept-language=pt-BR'
+      + '&viewbox=' + (c.lng - d) + ',' + (c.lat + d) + ',' + (c.lng + d) + ',' + (c.lat - d) + '&q=' + encodeURIComponent(q);
+    const r = await fetch(url);
+    if(!r.ok) throw new Error('nominatim');
+    const j = await r.json();
+    if(!j.length){ box.hidden = true; toast('Não achei esse endereço. Tente com rua, bairro e cidade.'); return; }
+    j.forEach(it => {
+      const li = document.createElement('li'), b = document.createElement('button');
+      b.type = 'button'; b.textContent = String(it.display_name || '').slice(0, 110);
+      b.addEventListener('click', () => pickResult(it));
+      li.append(b); box.append(li);
+    });
+    box.hidden = false;
+  }catch(e){ box.hidden = true; toast('A busca não respondeu. Confira a internet.'); }
+  finally{ $('btnSearch').disabled = false; }
+}
+async function pickResult(it){
+  const lat = parseFloat(it.lat), lng = parseFloat(it.lon);
+  if(!isFinite(lat) || !isFinite(lng)) return;
+  $('results').hidden = true;
+  stopsReady = true;
+  focusOn([lat, lng], 18, false);
+  await loadStops(true);
+  const near = nearestStop({ lat, lng }, 60);
+  if(near) selectStop(near); else selectFree(L.latLng(lat, lng));
+}
+function pinAtCenter(){
+  const c = visibleCenter();
+  const near = nearestStop(c, 40);
+  if(near) selectStop(near); else selectFree(c);
+}
+
+/* ===== Modos ===== */
+function setMode(m){
+  mode = m;
+  const pass = m === 'passageiro';
+  $('tabPass').setAttribute('aria-selected', String(pass));
+  $('tabDriver').setAttribute('aria-selected', String(!pass));
+  $('viewPass').hidden = !pass; $('viewDriver').hidden = pass;
+  if(pass){ map.addLayer(stopLayer); map.addLayer(selLayer); if(stopsReady) loadStops(false); }
+  else { map.removeLayer(stopLayer); map.removeLayer(selLayer); }
+  $('sheet').scrollTop = 0;
+  redrawPins(); renderDriver();
+}
+
+/* ===== Início ===== */
+$('tabPass').addEventListener('click', () => setMode('passageiro'));
+$('tabDriver').addEventListener('click', () => setMode('motorista'));
+$('form').addEventListener('submit', addPin);
+$('btnEdit').addEventListener('click', () => { editing = true; renderDone(); });
+$('btnRemove').addEventListener('click', async () => { const own = pins.find(p => mine.has(p.id)); if(own){ await removePin(own.id); toast('Pin removido.'); } });
+$('btnRoute').addEventListener('click', () => traceRoute(false));
+$('btnLocate').addEventListener('click', () => { firstFix = true; startLocate(); });
+$('name').value = ls.get(KEY_NAME, '') || '';
+$('phone').value = fmtPhone(ls.get(KEY_PHONE, '') || '');
+$('phone').addEventListener('input', e => {
+  const d = e.target.value.replace(/\D/g, '').slice(0, 11);
+  let o = d;
+  if(d.length > 10) o = '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7);
+  else if(d.length > 6) o = '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6);
+  else if(d.length > 2) o = '(' + d.slice(0, 2) + ') ' + d.slice(2);
+  e.target.value = o;
+});
+$('searchForm').addEventListener('submit', searchAddress);
+$('btnCenter').addEventListener('click', pinAtCenter);
+renderSpot();
+
+const imported = importFromHash();
+if(imported){ firstFix = false; }
+setMode(imported ? 'motorista' : 'passageiro');
+refreshPins().then(() => {
+  if(imported){ focusOn([imported.lat, imported.lng], 17); toast('Pin de ' + imported.name + ' adicionado.'); }
+});
+startLocate();
+if(DB) setInterval(() => { if(!document.hidden) refreshPins(); }, REFRESH_MS);
+})();
+</script>
+</body>
+</html>
