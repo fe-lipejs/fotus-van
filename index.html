@@ -197,6 +197,7 @@ input,select{width:100%;min-width:0;padding:10px 12px;border:1px solid var(--lin
       <p id="doneText"></p>
       <a id="btnShare" class="primary" target="_blank" rel="noopener">Avisar no WhatsApp</a>
       <p class="note">Para mudar o ponto, fale com o motorista.</p>
+      <button id="btnOtherPhone" class="btn" type="button">Usar outro telefone</button>
     </div>
   </div>
 
@@ -205,9 +206,9 @@ input,select{width:100%;min-width:0;padding:10px 12px;border:1px solid var(--lin
     <h1>Passageiros de hoje <span id="count" class="muted"></span></h1>
 
     <div id="driverAuth">
-      <p class="lead">Entre com a conta do motorista para ver nome completo, telefone e apagar pontos.</p>
+      <p class="lead">Entre com o acesso de motorista/administrador (ex.: <strong>fotus-adm</strong>) para ver nome completo, telefone e apagar pontos.</p>
       <form id="loginForm" autocomplete="on">
-        <div><label for="loginEmail">E-mail</label><input id="loginEmail" type="email" autocomplete="username" placeholder="motorista@exemplo.com" required></div>
+        <div><label for="loginEmail">Usuário ou e-mail</label><input id="loginEmail" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="fotus-adm" required></div>
         <div><label for="loginPass">Senha</label><input id="loginPass" type="password" autocomplete="current-password" placeholder="Sua senha" required></div>
         <p class="msg" id="loginMsg" role="alert"></p>
         <button class="primary" type="submit" id="btnLogin">Entrar</button>
@@ -242,7 +243,7 @@ input,select{width:100%;min-width:0;padding:10px 12px;border:1px solid var(--lin
 /* ===== Configuração Supabase ===== */
 const SUPABASE_URL = 'https://mvcnptyhzogrjidodedo.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im12Y25wdHloem9ncmppZG9kZWRvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTEwOTUwMTIsImV4cCI6MjEwNjY3MTAxMn0.Y-ZyjdwxwqIFVi23YFYMucnBAW-4PEMOr8Np742F2xk';
-const DRIVER_EMAIL = 'felipejsf7@gmail.com';
+const DRIVER_EMAILS = new Set(['felipejsf7@gmail.com', 'fotus-adm@fotus.app']);
 
 const DEFAULT_CENTER = [-20.3297, -40.2925]; // Vila Velha - ES
 const REFRESH_MS = 20000;
@@ -294,6 +295,11 @@ function fmtPhone(d){
   d = String(d || '').replace(/\D/g, '');
   if(d.length === 11) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7);
   if(d.length === 10) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6);
+  return d;
+}
+function normalizePhone(raw){
+  let d = String(raw || '').replace(/\D/g, '');
+  if(d.length > 11 && d.startsWith('55')) d = d.slice(2);
   return d;
 }
 function cleanRow(row){
@@ -613,14 +619,39 @@ function renderDone(){
   }
 }
 
+let lastRecognizedPhone = '';
+async function recognizeByPhone(rawPhone, opts){
+  const cfg = opts || {};
+  const phone = normalizePhone(rawPhone);
+  if(!/^[0-9]{10,11}$/.test(phone)) return false;
+  if(cfg.skipIfSame && phone === lastRecognizedPhone) return false;
+  lastRecognizedPhone = phone;
+  try{
+    const { data: pinId, error } = await sb.rpc('buscar_meu_ponto', { p_phone: phone });
+    if(error || !pinId) return false;
+    mine.clear();
+    mine.add(String(pinId));
+    ls.set(KEY_MINE, [...mine]);
+    ls.set(KEY_PHONE, phone);
+    await refreshPins();
+    redrawPins();
+    renderDone();
+    const own = pins.find(p => p.id === String(pinId));
+    if(own && cfg.focus) focusOn([own.lat, own.lng], 17);
+    if(!cfg.silent) toast('Ponto de hoje reconhecido pelo seu telefone.');
+    return true;
+  }catch(e){
+    return false;
+  }
+}
+
 async function addPin(ev){
   ev.preventDefault();
   const name = $('name').value.trim();
   const msg = $('formMsg'); msg.textContent = '';
   if(!sel){ msg.textContent = 'Toque no mapa para escolher onde você espera a van.'; return; }
   if(!name || name.length > 24){ msg.textContent = 'Escreva seu nome (até 24 letras).'; $('name').focus(); return; }
-  let phone = $('phone').value.replace(/\D/g, '');
-  if(phone.length > 11 && phone.startsWith('55')) phone = phone.slice(2);
+  const phone = normalizePhone($('phone').value);
   if(!/^[0-9]{10,11}$/.test(phone)){
     msg.textContent = 'Digite o telefone com DDD. Ex.: (27) 99999-9999.';
     $('phone').focus();
@@ -642,6 +673,7 @@ async function addPin(ev){
     });
     if(error) throw error;
     if(newId){
+      mine.clear();
       mine.add(String(newId));
       ls.set(KEY_MINE, [...mine]);
     }
@@ -651,6 +683,8 @@ async function addPin(ev){
     const raw = String((e && (e.message || e.details || e.hint)) || '');
     if(raw.includes('telefone_ja_marcou')){
       msg.textContent = 'Esse telefone já marcou um ponto hoje.';
+      const found = await recognizeByPhone(phone, { focus: true, silent: true });
+      if(found) toast('Esse telefone já marcou hoje. Mostrando seu ponto.');
     } else if(raw.includes('telefone_invalido')){
       msg.textContent = 'Digite o telefone com DDD. Ex.: (27) 99999-9999.';
     } else if(raw.includes('nome_invalido')){
@@ -665,25 +699,30 @@ async function addPin(ev){
 
 /* ===== Autenticação do Motorista ===== */
 function isDriverSession(s){
-  return !!(s && s.user && String(s.user.email || '').toLowerCase() === DRIVER_EMAIL);
+  return !!(s && s.user && DRIVER_EMAILS.has(String(s.user.email || '').toLowerCase()));
+}
+function formatAuthUser(email){
+  const e = String(email || '');
+  return e.endsWith('@fotus.app') ? e.slice(0, -'@fotus.app'.length) : e;
 }
 function renderAuth(){
   const logged = !!(session && session.user);
   $('driverAuth').hidden = logged;
   $('driverPanel').hidden = !logged;
   if(logged){
-    $('driverEmail').textContent = 'Conectado: ' + (session.user.email || '');
+    $('driverEmail').textContent = 'Conectado: ' + formatAuthUser(session.user.email);
     $('driverRoleWarn').hidden = isDriverSession(session);
   }
 }
 async function handleLogin(ev){
   ev.preventDefault();
-  const email = $('loginEmail').value.trim();
+  const rawUser = $('loginEmail').value.trim().toLowerCase();
+  const email = rawUser.includes('@') ? rawUser : rawUser + '@fotus.app';
   const password = $('loginPass').value;
   const msg = $('loginMsg');
   msg.textContent = '';
-  if(!email || !password){
-    msg.textContent = 'Preencha e-mail e senha.';
+  if(!rawUser || !password){
+    msg.textContent = 'Preencha usuário e senha.';
     return;
   }
   $('btnLogin').disabled = true;
@@ -703,7 +742,7 @@ async function handleLogin(ev){
     if(status === 429 || code.includes('rate_limit') || text.includes('rate limit') || text.includes('too many')){
       msg.textContent = 'Muitas tentativas. Espere alguns minutos.';
     } else if(code.includes('invalid_credentials') || text.includes('invalid login credentials') || status === 400){
-      msg.textContent = 'E-mail ou senha incorretos.';
+      msg.textContent = 'Usuário ou senha incorretos.';
     } else {
       msg.textContent = 'Não foi possível entrar agora. Tente de novo.';
     }
@@ -1021,9 +1060,20 @@ $('btnRoute').addEventListener('click', () => traceRoute(false));
 $('btnLocate').addEventListener('click', () => { firstFix = true; startLocate(); });
 $('searchForm').addEventListener('submit', searchAddress);
 $('btnCenter').addEventListener('click', pinAtCenter);
+$('btnOtherPhone').addEventListener('click', () => {
+  mine.clear();
+  ls.set(KEY_MINE, []);
+  lastRecognizedPhone = '';
+  $('phone').value = '';
+  $('formMsg').textContent = '';
+  redrawPins();
+  renderDone();
+  $('phone').focus();
+});
 
 $('name').value = ls.get(KEY_NAME, '') || '';
-$('phone').value = fmtPhone(ls.get(KEY_PHONE, '') || '');
+const savedPhone = ls.get(KEY_PHONE, '') || '';
+$('phone').value = fmtPhone(savedPhone);
 $('phone').addEventListener('input', e => {
   const d = e.target.value.replace(/\D/g, '').slice(0, 11);
   let o = d;
@@ -1031,16 +1081,28 @@ $('phone').addEventListener('input', e => {
   else if(d.length > 6) o = '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6);
   else if(d.length > 2) o = '(' + d.slice(0, 2) + ') ' + d.slice(2);
   e.target.value = o;
+  if(d.length === 11){
+    recognizeByPhone(d, { focus: true, silent: false, skipIfSame: true });
+  }
+});
+$('phone').addEventListener('blur', () => {
+  const d = normalizePhone($('phone').value);
+  if(d.length >= 10){
+    recognizeByPhone(d, { focus: true, silent: false, skipIfSame: true });
+  }
 });
 
 renderSpot();
 renderPassSummary();
 setMode('passageiro');
 
-sb.auth.getSession().then(({ data }) => {
+sb.auth.getSession().then(async ({ data }) => {
   session = data ? data.session : null;
   renderAuth();
-  refreshPins();
+  await refreshPins();
+  if(!pins.some(p => mine.has(p.id)) && savedPhone){
+    await recognizeByPhone(savedPhone, { focus: false, silent: true });
+  }
 });
 sb.auth.onAuthStateChange((_ev, nextSession) => {
   session = nextSession;
